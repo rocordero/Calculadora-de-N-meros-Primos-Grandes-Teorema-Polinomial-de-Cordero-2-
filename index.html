@@ -49,7 +49,11 @@ Tiempo de cálculo: </pre>
       btn.disabled = true;
       salida.textContent = "Validando código y calculando...";
       try {
-        const codigo = codigoInput ? codigoInput.value.trim() : "";
+        const codigo = codigoInput ? codigoInput.value.trim().toUpperCase() : "";
+        if (codigoInput && codigo) {
+          codigoInput.value = codigo;
+        }
+
         const res = await fetch("/api/generar", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -80,7 +84,7 @@ Tiempo de cálculo: ${data.tiempo}`;
 
     btn.addEventListener("click", ejecutarGeneracion);
 
-    if (window.paypal) {
+    if (window.paypal && typeof window.paypal.Buttons === "function") {
       paypal.Buttons({
         createOrder: function (data, actions) {
           return actions.order.create({
@@ -98,7 +102,7 @@ Tiempo de cálculo: ${data.tiempo}`;
           salida.textContent = "Confirmando pago de $1.00 USD...";
           try {
             const detalles = await actions.order.capture();
-            const orderId = (detalles && detalles.id) || data.orderID || "";
+            const orderId = (detalles && detalles.id) || (data && data.orderID) || "";
 
             const res = await fetch("/api/confirmar-pago", {
               method: "POST",
@@ -123,12 +127,16 @@ Tiempo de cálculo: ${data.tiempo}`;
             btn.disabled = false;
           }
         },
-        onError: function () {
-          salida.textContent = "Ocurrió un error con PayPal.";
+        onError: function (err) {
+          salida.textContent = "Ocurrió un error con PayPal al procesar el pago.";
+          btn.disabled = false;
+          console.error("PayPal error:", err);
         }
       }).render("#paypal-button-container");
     } else {
-      salida.textContent = "No se pudo cargar el SDK de PayPal.";
+      const aviso = document.createElement("p");
+      aviso.textContent = "No se pudo cargar el SDK de PayPal; puedes ingresar un código de acceso manualmente.";
+      document.querySelector(".contenedor")?.insertBefore(aviso, btn);
     }
   </script>
 </body>
