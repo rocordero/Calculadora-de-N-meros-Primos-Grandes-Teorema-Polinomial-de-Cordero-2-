@@ -1,4 +1,6 @@
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -61,7 +63,7 @@ pre#salida {
   color: #e2e8f0;
   border-radius: 8px;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   font-size: 0.9rem;
   line-height: 1.45;
 }
