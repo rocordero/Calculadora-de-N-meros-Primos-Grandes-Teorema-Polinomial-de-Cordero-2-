@@ -22,7 +22,10 @@
       color: #334155;
     }
   </style>
-  <script src="https://www.paypal.com/sdk/js?client-id=BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ltPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc&currency=USD"></script>
+  <script
+    id="paypal-sdk"
+    src="https://www.paypal.com/sdk/js?client-id=BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ItPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc"
+  ></script>
 </head>
 <body>
   <span class="badge-teorema">Teorema Polinomial de Cordero (2)</span>
@@ -51,6 +54,8 @@ Tiempo de cálculo: </pre>
     const salida = document.getElementById("salida");
     const codigoInput = document.getElementById("codigo-acceso");
     const estadoVigencia = document.getElementById("estado-vigencia");
+    const contenedor = document.querySelector(".contenedor");
+    const sdkScript = document.getElementById("paypal-sdk");
     let intervaloContador = null;
 
     function iniciarContador(segundos) {
@@ -114,7 +119,21 @@ Tiempo de cálculo: ${data.tiempo}`;
 
     btn.addEventListener("click", ejecutarGeneracion);
 
-    if (window.paypal && typeof window.paypal.Buttons === "function") {
+    function mostrarAvisoSdk() {
+      if (!document.getElementById("aviso-sdk-paypal") && contenedor) {
+        const aviso = document.createElement("p");
+        aviso.id = "aviso-sdk-paypal";
+        aviso.textContent = "No se pudo cargar el SDK de PayPal; puedes ingresar un código de acceso manualmente.";
+        contenedor.insertBefore(aviso, btn);
+      }
+    }
+
+    function montarBotonesPayPal() {
+      if (!window.paypal || typeof window.paypal.Buttons !== "function") {
+        mostrarAvisoSdk();
+        return;
+      }
+
       paypal.Buttons({
         createOrder: function (data, actions) {
           return actions.order.create({
@@ -164,10 +183,15 @@ Tiempo de cálculo: ${data.tiempo}`;
           console.error("PayPal error:", err);
         }
       }).render("#paypal-button-container");
+    }
+
+    if (window.paypal && typeof window.paypal.Buttons === "function") {
+      montarBotonesPayPal();
+    } else if (sdkScript) {
+      sdkScript.addEventListener("load", montarBotonesPayPal);
+      sdkScript.addEventListener("error", mostrarAvisoSdk);
     } else {
-      const aviso = document.createElement("p");
-      aviso.textContent = "No se pudo cargar el SDK de PayPal; puedes ingresar un código de acceso manualmente.";
-      document.querySelector(".contenedor")?.insertBefore(aviso, btn);
+      mostrarAvisoSdk();
     }
   </script>
 </body>
