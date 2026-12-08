@@ -12,15 +12,19 @@ from calculadora_biprimos_2 import generar_biprimos_teorema2
 
 app = Flask(__name__, static_folder=None)
 
-PAYPAL_CLIENT_ID = os.environ.get(
-    "PAYPAL_CLIENT_ID",
-    "BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ltPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc",
-)
-PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "")
-PAYPAL_API_BASE = os.environ.get("PAYPAL_API_BASE", "https://api-m.paypal.com")
-CODE_SECRET = os.environ.get("CODE_SECRET", "")
-MONTO_ESPERADO = os.environ.get("MONTO_ESPERADO", "1.00")
-# Vigencia por defecto: 3 minutos (180 segundos)
+PAYPAL_CLIENT_ID = (
+    os.environ.get(
+        "PAYPAL_CLIENT_ID",
+        "BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ItPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc",
+    )
+    or ""
+).strip()
+PAYPAL_SECRET = (os.environ.get("PAYPAL_SECRET") or "").strip()
+PAYPAL_API_BASE = (os.environ.get("PAYPAL_API_BASE") or "https://api-m.paypal.com").strip()
+CODE_SECRET = (os.environ.get("CODE_SECRET") or "").strip()
+MONTO_ESPERADO = (os.environ.get("MONTO_ESPERADO") or "1.00").strip()
+
+# Vigencia fija: 3 minutos (180 segundos)
 TTL_CODIGOS_SEGUNDOS = int(os.environ.get("TTL_CODIGOS_SEGUNDOS", "180"))
 
 # Registro en memoria de códigos emitidos: {codigo: timestamp_expiracion}
@@ -118,11 +122,16 @@ def _verificar_orden_paypal(order_id: str) -> bool:
         return False
 
     unidades = orden.get("purchase_units") or []
+    try:
+        monto_esperado_num = round(float(MONTO_ESPERADO), 2)
+    except ValueError:
+        monto_esperado_num = 1.00
+
     for unidad in unidades:
         monto_raw = ((unidad.get("amount") or {}).get("value")) or ""
         moneda = ((unidad.get("amount") or {}).get("currency_code")) or ""
         try:
-            monto_ok = f"{float(monto_raw):.2f}" == f"{float(MONTO_ESPERADO):.2f}"
+            monto_ok = round(float(monto_raw), 2) == monto_esperado_num
         except ValueError:
             monto_ok = False
         if moneda == "USD" and monto_ok:
@@ -154,8 +163,9 @@ def confirmar_pago():
 
     try:
         if not _verificar_orden_paypal(order_id):
+            monto_fmt = f"{round(float(MONTO_ESPERADO), 2):.2f}"
             return jsonify(
-                {"error": f"El pago no figura como completado por ${float(MONTO_ESPERADO):.2f} USD."}
+                {"error": f"El pago no figura como completado por ${monto_fmt} USD."}
             ), 400
         codigo = _generar_codigo_desde_orden(order_id)
     except RuntimeError as exc:
