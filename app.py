@@ -1,14 +1,16 @@
+import base64
 import hashlib
 import hmac
+import json
 import os
 import time
+import urllib.error
 import urllib.request
-import json
 from flask import Flask, jsonify, request, send_from_directory
 
 from calculadora_biprimos_2 import generar_biprimos_teorema2
 
-app = Flask(__name__, static_folder=".", static_url_path="")
+app = Flask(__name__, static_folder=None)
 
 PAYPAL_CLIENT_ID = os.environ.get(
     "PAYPAL_CLIENT_ID",
@@ -16,67 +18,111 @@ PAYPAL_CLIENT_ID = os.environ.get(
 )
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "")
 PAYPAL_API_BASE = os.environ.get("PAYPAL_API_BASE", "https://api-m.paypal.com")
-CODE_SECRET = os.environ.get("CODE_SECRET", "cambiar-clave-secreta-teorema-2")
+CODE_SECRET = os.environ.get("CODE_SECRET", "")
 MONTO_ESPERADO = os.environ.get("MONTO_ESPERADO", "1.00")
+TTL_CODIGOS_SEGUNDOS = int(os.environ.get("TTL_CODIGOS_SEGUNDOS", "86400"))
+
+# Registro en memoria de códigos emitidos: {codigo: timestamp_expiracion}
+CODIGOS_EMITIDOS = {}
+
+
+def _clave_firma() -> bytes:
+    if CODE_SECRET:
+        return CODE_SECRET.encode("utf-8")
+    if PAYPAL_SECRET:
+        return hashlib.sha256(f"code-secret:{PAYPAL_SECRET}".encode("utf-8")).digest()
+    raise RuntimeError("Falta configurar CODE_SECRET o PAYPAL_SECRET en el entorno.")
 
 
 def _generar_codigo_desde_orden(order_id: str) -> str:
-    digest = hmac.new(
-        CODE_SECRET.encode("utf-8"),
-        f"teorema2:{order_id}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()[:16].upper()
+    digest = (
+        hmac.new(
+            _clave_firma(),
+            f"teorema2:{order_id}".encode("utf-8"),
+            hashlib.sha256,
+        )
+        .hexdigest()[:16]
+        .upper()
+    )
     return f"TC2-{digest}"
+
+
+def _limpiar_codigos_vencidos(ahora: float) -> None:
+    vencidos = [cod for cod, exp in CODIGOS_EMITIDOS.items() if exp <= ahora]
+    for cod in vencidos:
+        CODIGOS_EMITIDOS.pop(cod, None)
+
+
+def _registrar_codigo_acceso(codigo: str) -> None:
+    ahora = time.time()
+    _limpiar_codigos_vencidos(ahora)
+    CODIGOS_EMITIDOS[codigo] = ahora + TTL_CODIGOS_SEGUNDOS
 
 
 def _validar_codigo_acceso(codigo: str) -> bool:
     codigo = (codigo or "").strip().upper()
     if not codigo.startswith("TC2-") or len(codigo) != 20:
         return False
-    # Si deseas aceptar códigos emitidos en esta sesión o validar formato,
-    # aquí puedes ampliar según tu almacenamiento de órdenes verificadas.
-    return True
+    ahora = time.time()
+    _limpiar_codigos_vencidos(ahora)
+    exp = CODIGOS_EMITIDOS.get(codigo)
+    return exp is not None and exp > ahora
 
 
 def _obtener_token_paypal() -> str:
     if not PAYPAL_CLIENT_ID or not PAYPAL_SECRET:
-        raise RuntimeError("Faltan credenciales de PayPal en el servidor.")
+        raise RuntimeError("Faltan PAYPAL_CLIENT_ID o PAYPAL_SECRET en el servidor.")
 
-    auth_url = f"{PAYPAL_API_BASE}/v1/oauth2/token"
+    auth_url = f"{PAYPAL_API_BASE.rstrip('/')}/v1/oauth2/token"
+    credenciales = base64.b64encode(
+        f"{PAYPAL_CLIENT_ID}:{PAYPAL_SECRET}".encode("utf-8")
+    ).decode("ascii")
+
     req = urllib.request.Request(
         auth_url,
         data=b"grant_type=client_credentials",
         method="POST",
     )
-    import base64
-    credenciales = base64.b64encode(
-        f"{PAYPAL_CLIENT_ID}:{PAYPAL_SECRET}".encode("utf-8")
-    ).decode("ascii")
     req.add_header("Authorization", f"Basic {credenciales}")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
 
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
-        return payload["access_token"]
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            token = payload.get("access_token")
+            if not token:
+                raise RuntimeError("PayPal no devolvió access_token.")
+            return token
+    except urllib.error.HTTPError as exc:
+        detalle = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error HTTP de PayPal al autenticar ({exc.code}): {detalle}") from exc
 
 
 def _verificar_orden_paypal(order_id: str) -> bool:
     token = _obtener_token_paypal()
-    url = f"{PAYPAL_API_BASE}/v2/checkout/orders/{order_id}"
+    url = f"{PAYPAL_API_BASE.rstrip('/')}/v2/checkout/orders/{order_id}"
     req = urllib.request.Request(url, method="GET")
     req.add_header("Authorization", f"Bearer {token}")
 
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        orden = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            orden = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detalle = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error HTTP de PayPal al consultar orden ({exc.code}): {detalle}") from exc
 
     if orden.get("status") != "COMPLETED":
         return False
 
     unidades = orden.get("purchase_units") or []
     for unidad in unidades:
-        monto = ((unidad.get("amount") or {}).get("value")) or ""
+        monto_raw = ((unidad.get("amount") or {}).get("value")) or ""
         moneda = ((unidad.get("amount") or {}).get("currency_code")) or ""
-        if moneda == "USD" and f"{float(monto):.2f}" == f"{float(MONTO_ESPERADO):.2f}":
+        try:
+            monto_ok = f"{float(monto_raw):.2f}" == f"{float(MONTO_ESPERADO):.2f}"
+        except ValueError:
+            monto_ok = False
+        if moneda == "USD" and monto_ok:
             return True
     return False
 
@@ -84,6 +130,11 @@ def _verificar_orden_paypal(order_id: str) -> bool:
 @app.get("/")
 def inicio():
     return send_from_directory(".", "index.html")
+
+
+@app.get("/styles.css")
+def estilos():
+    return send_from_directory(".", "styles.css")
 
 
 @app.get("/healthz")
@@ -100,11 +151,16 @@ def confirmar_pago():
 
     try:
         if not _verificar_orden_paypal(order_id):
-            return jsonify({"error": "El pago no figura como completado por $1.00 USD."}), 400
+            return jsonify(
+                {"error": f"El pago no figura como completado por ${float(MONTO_ESPERADO):.2f} USD."}
+            ), 400
+        codigo = _generar_codigo_desde_orden(order_id)
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 500
     except Exception as exc:
         return jsonify({"error": f"No se pudo verificar el pago: {exc}"}), 500
 
-    codigo = _generar_codigo_desde_orden(order_id)
+    _registrar_codigo_acceso(codigo)
     return jsonify({"codigo": codigo})
 
 
@@ -114,7 +170,7 @@ def generar():
     codigo = (datos.get("codigo") or "").strip()
 
     if not _validar_codigo_acceso(codigo):
-        return jsonify({"error": "Código de acceso inválido o faltante."}), 401
+        return jsonify({"error": "Código de acceso inválido, vencido o no registrado."}), 401
 
     try:
         resultado = generar_biprimos_teorema2()
