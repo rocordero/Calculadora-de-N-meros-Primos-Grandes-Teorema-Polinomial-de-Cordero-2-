@@ -3,8 +3,6 @@ import math
 import multiprocessing as mp
 import random
 import secrets
-import subprocess
-import sys
 import time
 from queue import Empty
 from sympy import isprime, primerange
@@ -14,14 +12,7 @@ try:
     import gmpy2
     from gmpy2 import mpz
 except ImportError:
-    try:
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "-q", "gmpy2"]
-        )
-        import gmpy2
-        from gmpy2 import mpz
-    except Exception:
-        TRY_GMPY2 = False
+    TRY_GMPY2 = False
 
 PRIMOS_PEQUENOS = [
     3, 5, 7, 11, 13, 17, 19, 23, 29, 31,
@@ -91,10 +82,10 @@ def elegir_objetivos_bits():
 
 def tiempo_espera_por_bits(min_bits):
     if min_bits <= 1300:
-        return 8.0
+        return 6.0
     if min_bits <= 1600:
-        return 12.0
-    return 18.0
+        return 9.0
+    return 12.0
 
 
 def _es_primo_rapido(n, rondas=25):
@@ -108,8 +99,8 @@ def _es_primo_rapido(n, rondas=25):
 def generar_P_teorema2(excluir_P=None, forma=None):
     """
     Genera P primo usando p primo con:
-      - forma 'quad_p': P = u^2 - u*v + p*v^2
-      - forma 'two_u2_pv2': P = 2*u^2 + p*v^2
+- forma 'quad_p': P = u^2 - u*v + p*v^2
+- forma 'two_u2_pv2': P = 2*u^2 + p*v^2
     """
     formas_validas = ("quad_p", "two_u2_pv2")
     forma_elegida = forma if forma in formas_validas else secrets.choice(formas_validas)
@@ -369,13 +360,14 @@ def _worker_loop(
 
 
 def _crear_pool_persistente(num_cores):
-    task_queue = mp.Queue()
-    queue_resultado = mp.Queue()
-    zona_actual = mp.Value("i", 0)
+    ctx = mp.get_context("spawn")
+    task_queue = ctx.Queue()
+    queue_resultado = ctx.Queue()
+    zona_actual = ctx.Value("i", 0)
     procesos = []
 
     for w_id in range(num_cores):
-        p = mp.Process(
+        p = ctx.Process(
             target=_worker_loop,
             args=(
                 w_id,
@@ -397,7 +389,7 @@ def _cerrar_pool_persistente(procesos, task_queue, queue_resultado, zona_actual)
     for _ in procesos:
         task_queue.put(None)
     for p in procesos:
-        p.join(timeout=1.0)
+        p.join(timeout=1.5)
         if p.is_alive():
             p.terminate()
             p.join()
@@ -431,7 +423,7 @@ def buscar_factor_paralelo(
     max_segundos=8.0,
     pool_ctx=None,
 ):
-    num_cores = mp.cpu_count() or 1
+    num_cores = min(mp.cpu_count() or 1, 4)
     pool_propio = pool_ctx is None
     if pool_propio:
         procesos, task_queue, queue_resultado, zona_actual = _crear_pool_persistente(num_cores)
@@ -484,18 +476,22 @@ def buscar_factor_con_reintento(
     excluir_P=None,
     usar_rama_2=False,
     forma_P=None,
-    max_intentos=10,
+    max_intentos=6,
     pool_ctx=None,
+    deadline=None,
 ):
     min_bits = max(1050, min_bits)
     espera_base = tiempo_espera_por_bits(min_bits)
-    num_cores = mp.cpu_count() or 1
+    num_cores = min(mp.cpu_count() or 1, 4)
     pool_propio = pool_ctx is None
     if pool_propio:
         pool_ctx = _crear_pool_persistente(num_cores)
 
     try:
         for _ in range(1, max_intentos + 1):
+            if deadline is not None and time.time() >= deadline:
+                return None, None
+
             while True:
                 A, B, C, P_usado = generar_polinomio_cordero_2(
                     excluir_P=excluir_P, usar_rama_2=usar_rama_2, forma_P=forma_P
@@ -505,6 +501,12 @@ def buscar_factor_con_reintento(
                     break
 
             base = calcular_base_para_bits(min_bits, A, B, C)
+            restante_global = (deadline - time.time()) if deadline is not None else espera_base
+            if restante_global <= 0.2:
+                _borrar_sensibles(prohibidos)
+                del A, B, C, base
+                return None, None
+
             primo = buscar_factor_paralelo(
                 base,
                 A,
@@ -512,7 +514,7 @@ def buscar_factor_con_reintento(
                 C,
                 prohibidos,
                 min_bits,
-                max_segundos=espera_base,
+                max_segundos=min(espera_base, restante_global),
                 pool_ctx=pool_ctx,
             )
             _borrar_sensibles(prohibidos)
@@ -521,33 +523,15 @@ def buscar_factor_con_reintento(
             if primo is not None and bits_de(primo) >= 1050:
                 return primo, P_usado
 
-        while True:
-            A, B, C, P_usado = generar_polinomio_cordero_2(
-                excluir_P=excluir_P, usar_rama_2=usar_rama_2, forma_P=forma_P
-            )
-            prohibidos = construir_residuos_prohibidos_unico(A, B, C)
-            if prohibidos is not None:
-                break
-        base = calcular_base_para_bits(min_bits, A, B, C)
-        primo = buscar_factor_paralelo(
-            base,
-            A,
-            B,
-            C,
-            prohibidos,
-            min_bits,
-            max_segundos=max(espera_base * 1.5, 60.0),
-            pool_ctx=pool_ctx,
-        )
-        _borrar_sensibles(prohibidos)
-        del A, B, C, base
-        return primo, P_usado
+        return None, None
     finally:
         if pool_propio:
             _cerrar_pool_persistente(*pool_ctx)
 
 
 def comprobar_semiprimo(primo1, primo2, NP, min_bits):
+    if primo1 is None or primo2 is None or NP is None:
+        raise RuntimeError("No se pudieron encontrar ambos factores primos en el tiempo asignado.")
     assert primo1 != primo2, "Error: los factores deben ser distintos."
     assert primo1 * primo2 == NP, "Error: NP no coincide con el producto de los factores."
     assert bits_de(primo1) >= max(1050, min_bits), (
@@ -565,15 +549,18 @@ def comprobar_semiprimo(primo1, primo2, NP, min_bits):
     return True
 
 
-def generar_biprimos_teorema2():
-    """Genera F1, F2, NP y tiempo de calculo ocultando y borrando los parametros."""
+def generar_biprimos_teorema2(max_segundos_total=120.0):
+    """Genera F1, F2, NP y tiempo de calculo respetando un limite total de tiempo."""
     MIN_BITS_1, MIN_BITS_2 = elegir_objetivos_bits()
     inicio_total = time.time()
-    num_cores = mp.cpu_count() or 1
+    deadline = inicio_total + max_segundos_total
+    num_cores = min(mp.cpu_count() or 1, 4)
     pool_global = _crear_pool_persistente(num_cores)
 
     P1_usado = None
     P2_usado = None
+    F1 = None
+    F2 = None
     try:
         F1, P1_usado = buscar_factor_con_reintento(
             MIN_BITS_1,
@@ -581,16 +568,22 @@ def generar_biprimos_teorema2():
             usar_rama_2=False,
             forma_P=None,
             pool_ctx=pool_global,
+            deadline=deadline,
         )
+        if F1 is None:
+            raise TimeoutError("Tiempo agotado al buscar el primer factor F1.")
 
-        while True:
+        while time.time() < deadline:
             F2, P2_usado = buscar_factor_con_reintento(
                 MIN_BITS_2,
                 excluir_P=P1_usado,
                 usar_rama_2=True,
                 forma_P=None,
                 pool_ctx=pool_global,
+                deadline=deadline,
             )
+            if F2 is None:
+                break
             if bits_de(F2) - bits_de(F1) >= 60:
                 break
             MIN_BITS_2 += 8
@@ -598,6 +591,9 @@ def generar_biprimos_teorema2():
         _cerrar_pool_persistente(*pool_global)
         del P1_usado, P2_usado
         gc.collect()
+
+    if F2 is None:
+        raise TimeoutError("Tiempo agotado al buscar el segundo factor F2.")
 
     NP = F1 * F2
     comprobar_semiprimo(F1, F2, NP, 1050)
