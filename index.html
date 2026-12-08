@@ -24,7 +24,7 @@
   </style>
   <script
     id="paypal-sdk"
-    src="https://www.paypal.com/sdk/js?client-id=BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ItPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc"
+    src="https://www.paypal.com/sdk/js?client-id=BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ItPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc&currency=USD&intent=capture"
   ></script>
 </head>
 <body>
@@ -57,14 +57,17 @@ Tiempo de cálculo: </pre>
     const contenedor = document.querySelector(".contenedor");
     const sdkScript = document.getElementById("paypal-sdk");
     let intervaloContador = null;
+    let timestampVencimiento = null;
 
     function iniciarContador(segundos) {
       if (intervaloContador) {
         clearInterval(intervaloContador);
       }
-      let restante = Number(segundos) > 0 ? Number(segundos) : 180;
+      const duracion = Number(segundos) > 0 ? Number(segundos) : 180;
+      timestampVencimiento = Date.now() + duracion * 1000;
 
       const actualizarTexto = () => {
+        const restante = Math.ceil((timestampVencimiento - Date.now()) / 1000);
         if (restante <= 0) {
           clearInterval(intervaloContador);
           estadoVigencia.textContent = "El código de acceso ha vencido (límite de 3 minutos). Realiza un nuevo pago de $1.00 USD.";
@@ -73,7 +76,6 @@ Tiempo de cálculo: </pre>
         const min = Math.floor(restante / 60);
         const seg = restante % 60;
         estadoVigencia.textContent = `Tiempo restante del código: ${min}:${String(seg).padStart(2, "0")} (vigencia de 3 minutos).`;
-        restante -= 1;
       };
 
       actualizarTexto();
@@ -87,6 +89,11 @@ Tiempo de cálculo: </pre>
         const codigo = codigoInput ? codigoInput.value.trim().toUpperCase() : "";
         if (codigoInput && codigo) {
           codigoInput.value = codigo;
+        }
+
+        if (timestampVencimiento && Date.now() > timestampVencimiento) {
+          salida.textContent = "El código de acceso ha vencido (límite de 3 minutos).";
+          return;
         }
 
         const res = await fetch("/api/generar", {
