@@ -1,3 +1,4 @@
-flask
-gunicorn
-sympy
+flask>=3.1.3,<4.0
+gunicorn>=27.0.1,<28.0
+sympy>=1.14.0,<2.0
+gmpy2>=2.1.0,<3.0
