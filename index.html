@@ -16,8 +16,13 @@
       pointer-events: none;
       z-index: 50;
     }
+    .estado-vigencia {
+      margin: 8px 0 12px;
+      font-size: 0.92rem;
+      color: #334155;
+    }
   </style>
-  <script src="https://www.paypal.com/sdk/js?client-id=BAAcCTZeHrS-AeUx3X0sRVZtQPTlWBz_dD_b7RVibppPctrTASjMQrQulidBpmvebMjcp7GSe6HovIuvB4&currency=USD"></script>
+  <script src="https://www.paypal.com/sdk/js?client-id=BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ltPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc&currency=USD"></script>
 </head>
 <body>
   <span class="badge-teorema">Teorema Polinomial de Cordero (2)</span>
@@ -26,13 +31,14 @@
     <h1>Calculadora de Biprimos</h1>
     <div id="paypal-button-container"></div>
     <p>
-      Tras completar el pago, el código se ingresará automáticamente (o puedes ingresarlo manualmente) para generar los biprimos.<br />
+      Tras completar el pago, el código se ingresará automáticamente (o puedes ingresarlo manualmente) para generar los biprimos. Cada código de acceso tiene una vigencia de <strong>3 minutos</strong>.<br />
       Si necesitas ayuda o soporte después de pagar, escribe a <strong>ronald.come@gmail.com</strong>.
     </p>
     <p>
       <label for="codigo-acceso">Código de acceso:</label>
       <input id="codigo-acceso" type="text" size="36" placeholder="Ingresa tu código tras pagar $1.00 USD" />
     </p>
+    <div id="estado-vigencia" class="estado-vigencia">Vigencia del código: 3 minutos tras confirmar el pago.</div>
     <button id="btn-generar" type="button">Generar F1, F2 y NP</button>
     <pre id="salida">F1 (0 dígitos) = 
 F2 (0 dígitos) = 
@@ -44,6 +50,30 @@ Tiempo de cálculo: </pre>
     const btn = document.getElementById("btn-generar");
     const salida = document.getElementById("salida");
     const codigoInput = document.getElementById("codigo-acceso");
+    const estadoVigencia = document.getElementById("estado-vigencia");
+    let intervaloContador = null;
+
+    function iniciarContador(segundos) {
+      if (intervaloContador) {
+        clearInterval(intervaloContador);
+      }
+      let restante = Number(segundos) > 0 ? Number(segundos) : 180;
+
+      const actualizarTexto = () => {
+        if (restante <= 0) {
+          clearInterval(intervaloContador);
+          estadoVigencia.textContent = "El código de acceso ha vencido (límite de 3 minutos). Realiza un nuevo pago de $1.00 USD.";
+          return;
+        }
+        const min = Math.floor(restante / 60);
+        const seg = restante % 60;
+        estadoVigencia.textContent = `Tiempo restante del código: ${min}:${String(seg).padStart(2, "0")} (vigencia de 3 minutos).`;
+        restante -= 1;
+      };
+
+      actualizarTexto();
+      intervaloContador = setInterval(actualizarTexto, 1000);
+    }
 
     async function ejecutarGeneracion() {
       btn.disabled = true;
@@ -121,6 +151,7 @@ Tiempo de cálculo: ${data.tiempo}`;
               codigoInput.value = info.codigo;
             }
 
+            iniciarContador(info.expires_in || 180);
             await ejecutarGeneracion();
           } catch (e) {
             salida.textContent = "Error al verificar el pago con PayPal.";
