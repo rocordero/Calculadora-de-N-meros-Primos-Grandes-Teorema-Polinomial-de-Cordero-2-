@@ -14,13 +14,14 @@ app = Flask(__name__, static_folder=None)
 
 PAYPAL_CLIENT_ID = os.environ.get(
     "PAYPAL_CLIENT_ID",
-    "ASLQd2fv63GrYABQKLjIfePULqmOv34StvMSv6iBkmEyPUGSgnG8TY4qAmHIMYwXteLeH5qnv1492w3f",
+    "BAAbXunz5uFwPkv1uOP92gm9SJj6WRIX4cUT_ltPE97o7VmcUnGo91QA1TIGSAI_JwjaY_xDTmtCOQLEBc",
 )
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "")
 PAYPAL_API_BASE = os.environ.get("PAYPAL_API_BASE", "https://api-m.paypal.com")
 CODE_SECRET = os.environ.get("CODE_SECRET", "")
 MONTO_ESPERADO = os.environ.get("MONTO_ESPERADO", "1.00")
-TTL_CODIGOS_SEGUNDOS = int(os.environ.get("TTL_CODIGOS_SEGUNDOS", "86400"))
+# Vigencia por defecto: 3 minutos (180 segundos)
+TTL_CODIGOS_SEGUNDOS = int(os.environ.get("TTL_CODIGOS_SEGUNDOS", "180"))
 
 # Registro en memoria de códigos emitidos: {codigo: timestamp_expiracion}
 CODIGOS_EMITIDOS = {}
@@ -53,10 +54,12 @@ def _limpiar_codigos_vencidos(ahora: float) -> None:
         CODIGOS_EMITIDOS.pop(cod, None)
 
 
-def _registrar_codigo_acceso(codigo: str) -> None:
+def _registrar_codigo_acceso(codigo: str) -> float:
     ahora = time.time()
     _limpiar_codigos_vencidos(ahora)
-    CODIGOS_EMITIDOS[codigo] = ahora + TTL_CODIGOS_SEGUNDOS
+    expiracion = ahora + TTL_CODIGOS_SEGUNDOS
+    CODIGOS_EMITIDOS[codigo] = expiracion
+    return expiracion
 
 
 def _validar_codigo_acceso(codigo: str) -> bool:
@@ -161,7 +164,7 @@ def confirmar_pago():
         return jsonify({"error": f"No se pudo verificar el pago: {exc}"}), 500
 
     _registrar_codigo_acceso(codigo)
-    return jsonify({"codigo": codigo})
+    return jsonify({"codigo": codigo, "expires_in": TTL_CODIGOS_SEGUNDOS})
 
 
 @app.post("/api/generar")
